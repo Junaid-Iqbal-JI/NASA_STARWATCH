@@ -1,0 +1,282 @@
+
+======================================================================
+CELL 72
+======================================================================
+from pyspark.sql.functions import col
+
+FEATURES = [
+    "Scalar_B_nT",
+    "BX_GSE_GSM_nT",
+    "BY_GSE_nT",
+    "BZ_GSE_nT",
+    "BY_GSM_nT",
+    "BZ_GSM_nT",
+    "SW_Plasma_Temperature_K",
+    "SW_Proton_Density_cm3",
+    "SW_Plasma_Speed_km_s",
+    "Flow_Pressure",
+    "E_Electric_Field",
+    "Plasma_Beta",
+    "Alfven_Mach_Number"
+]
+
+def predict_space_storm(values):
+
+    if len(values) != 13:
+        raise ValueError("Exactly 13 feature values are required.")
+
+    numeric_values = [float(v) for v in values]
+
+    if not all(__import__("math").isfinite(v) for v in numeric_values):
+        raise ValueError("All 13 values must be finite numbers.")
+
+    columns_sql = ", ".join(
+        f"CAST({v!r} AS DOUBLE) AS `{name}`"
+        for name, v in zip(FEATURES, numeric_values)
+    )
+
+    input_df = spark.sql(f"SELECT {columns_sql}")
+
+    result = selected_model.transform(input_df).select(
+        "prediction", "probability"
+    ).first()
+
+    storm_probability = float(result["probability"][1])
+
+    decision = (
+        "Storm" if storm_probability >= 0.90
+        else "No Storm"
+    )
+
+    return {
+        "Prediction": decision,
+        "Storm probability": __import__("builtins").round(storm_probability * 100, 2),
+        "Threshold": "90%"
+    }
+
+print("Prediction function created successfully.")
+
+======================================================================
+CELL 73
+======================================================================
+test_values = [
+    5.2,       # Scalar_B_nT
+    2.1,       # BX_GSE_GSM_nT
+    -3.4,      # BY_GSE_nT
+    -4.8,      # BZ_GSE_nT
+    -3.2,      # BY_GSM_nT
+    -4.5,      # BZ_GSM_nT
+    120000,    # SW_Plasma_Temperature_K
+    6.5,       # SW_Proton_Density_cm3
+    450,       # SW_Plasma_Speed_km_s
+    2.0,       # Flow_Pressure
+    1.5,       # E_Electric_Field
+    1.8,       # Plasma_Beta
+    7.0        # Alfven_Mach_Number
+]
+
+prediction = predict_space_storm(test_values)
+
+print("NASA STARWATCH — SPACE WEATHER PREDICTION")
+print("-----------------------------------------")
+print("Prediction:", prediction["Prediction"])
+print("Storm Probability:", str(prediction["Storm probability"]) + "%")
+print("Decision Threshold:", prediction["Threshold"])
+
+======================================================================
+CELL 75
+======================================================================
+import ipywidgets as widgets
+from IPython.display import display, clear_output
+
+FEATURES = [
+    "Scalar_B_nT",
+    "BX_GSE_GSM_nT",
+    "BY_GSE_nT",
+    "BZ_GSE_nT",
+    "BY_GSM_nT",
+    "BZ_GSM_nT",
+    "SW_Plasma_Temperature_K",
+    "SW_Proton_Density_cm3",
+    "SW_Plasma_Speed_km_s",
+    "Flow_Pressure",
+    "E_Electric_Field",
+    "Plasma_Beta",
+    "Alfven_Mach_Number"
+]
+
+labels = [
+    "Scalar B (nT)",
+    "BX GSE/GSM (nT)",
+    "BY GSE (nT)",
+    "BZ GSE (nT)",
+    "BY GSM (nT)",
+    "BZ GSM (nT)",
+    "Solar Wind Temperature (K)",
+    "Proton Density (cm³)",
+    "Solar Wind Speed (km/s)",
+    "Flow Pressure",
+    "Electric Field",
+    "Plasma Beta",
+    "Alfven Mach Number"
+]
+
+inputs = []
+
+for name, label in zip(FEATURES, labels):
+    field = widgets.FloatText(
+        value=0.0,
+        description=label,
+        layout=widgets.Layout(width="480px"),
+        style={"description_width": "230px"}
+    )
+    inputs.append(field)
+
+predict_button = widgets.Button(
+    description="PREDICT SPACE STORM",
+    button_style="primary",
+    icon="bolt",
+    layout=widgets.Layout(width="300px", height="45px")
+)
+
+output = widgets.Output()
+
+def run_prediction(button):
+
+    with output:
+        clear_output()
+
+        try:
+            values = [field.value for field in inputs]
+
+            result = predict_space_storm(values)
+
+            if result["Prediction"] == "Storm":
+                color = "#dc2626"
+            else:
+                color = "#16a34a"
+
+            display(widgets.HTML(
+                value=f"""
+                <div style="padding:20px;border-radius:12px;
+                border:1px solid #999;margin-top:15px;">
+                    <h2>NASA STARWATCH RESULT</h2>
+                    <h1 style="color:{color}">
+                        {result['Prediction']}
+                    </h1>
+                    <h3>
+                        Storm Probability:
+                        {result['Storm probability']}%
+                    </h3>
+                    <p>Decision Threshold: 90%</p>
+                    <p>Forecast Horizon: 3 Hours</p>
+                </div>
+                """
+            ))
+
+        except Exception as e:
+            print("Prediction Error:", str(e))
+
+predict_button.on_click(run_prediction)
+
+interface = widgets.VBox([
+    widgets.HTML(
+        value="""
+        <h1>NASA STARWATCH</h1>
+        <h3>AI-Based Space Weather Intelligence</h3>
+        <p>Enter 13 solar wind and magnetic field measurements.</p>
+        """
+    ),
+    *inputs,
+    predict_button,
+    output
+])
+
+display(interface)
+
+======================================================================
+CELL 83
+======================================================================
+
+# ============================================================
+# NASA STARWATCH - LOCAL SPARK PREDICTION API
+# PURPOSE:
+# Connect Streamlit with the existing trained Spark model.
+# Uses the existing predict_space_storm() function.
+# No retraining and no model export.
+# ============================================================
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+class StarWatchAPIHandler(BaseHTTPRequestHandler):
+
+    def send_json(self, status, data):
+        response = json.dumps(data, default=str).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Content-Length", str(len(response)))
+        self.end_headers()
+        self.wfile.write(response)
+
+    def do_GET(self):
+        if self.path == "/health":
+            self.send_json(200, {
+                "status": "online",
+                "model": "NASA STARWATCH Random Forest",
+                "trees": 100,
+                "features": 13,
+                "threshold": 0.90
+            })
+        else:
+            self.send_json(404, {"error": "Endpoint not found"})
+
+    def do_POST(self):
+        if self.path != "/predict":
+            self.send_json(404, {"error": "Endpoint not found"})
+            return
+
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            payload = json.loads(self.rfile.read(length))
+            values = payload["values"]
+
+            if len(values) != 13:
+                raise ValueError("Exactly 13 input values are required.")
+
+            # Call the existing trained Spark prediction function
+            result = predict_space_storm(values)
+
+            self.send_json(200, {
+                "status": "success",
+                "result": result
+            })
+
+        except Exception as error:
+            self.send_json(500, {
+                "status": "error",
+                "message": str(error)
+            })
+
+    def log_message(self, format, *args):
+        pass
+
+
+# Start API only if it is not already running
+if "starwatch_api_server" not in globals():
+    starwatch_api_server = ThreadingHTTPServer(
+        ("127.0.0.1", 8765),
+        StarWatchAPIHandler
+    )
+
+    starwatch_api_thread = threading.Thread(
+        target=starwatch_api_server.serve_forever,
+        daemon=True
+    )
+    starwatch_api_thread.start()
+
+print("NASA STARWATCH PREDICTION API: ONLINE")
+print("Address: http://127.0.0.1:8765")
+print("Health: http://127.0.0.1:8765/health")
